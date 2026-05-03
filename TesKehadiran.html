@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem Absensi Siswa - Pandeglang</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 flex items-center justify-center min-h-screen p-4 font-sans text-gray-800">
+
+    <div class="bg-white w-full max-w-md rounded-xl shadow-lg p-6">
+        <div class="text-center mb-6">
+            <h1 class="text-2xl font-bold text-indigo-600">Absensi Kehadiran</h1>
+            <p class="text-sm text-gray-500 mt-2">Pastikan GPS aktif untuk memverifikasi lokasi di area sekolah.</p>
+        </div>
+
+        <div id="alertBox" class="hidden mb-4 p-3 rounded text-sm font-medium"></div>
+
+        <form id="absenForm" class="space-y-4">
+            <div>
+                <label for="nama" class="block text-sm font-medium text-gray-700">NIS / Nama Lengkap</label>
+                <input type="text" id="nama" required class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500" placeholder="Masukkan NIS atau Nama">
+            </div>
+
+            <div>
+                <label for="kelas" class="block text-sm font-medium text-gray-700">Kelas</label>
+                <select id="kelas" required class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 bg-white">
+                    <option value="" disabled selected>Pilih Kelas</option>
+                    <option value="10">Kelas 10</option>
+                    <option value="11">Kelas 11</option>
+                    <option value="12">Kelas 12</option>
+                </select>
+            </div>
+
+            <button type="submit" id="submitBtn" class="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out disabled:bg-gray-400 disabled:cursor-not-allowed">
+                <span id="btnText">Hadir</span>
+                <svg id="loadingIcon" class="hidden animate-spin ml-2 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+            </button>
+        </form>
+    </div>
+
+    <script>
+        // KONFIGURASI SISTEM TERINTEGRASI
+        const GAS_URL = "https://script.google.com/macros/s/AKfycbzSAECoIZBvxxl8FzyyLXEsJNcRXtFkbs7jAtomrs7zq4Z7C2i0TwaKizWxRHuwZEHU-w/exec";
+        const SCHOOL_COORDS = { lat: -6.331721, lng: 106.051018 }; 
+        const MAX_DISTANCE_METERS = 50;
+
+        const form = document.getElementById('absenForm');
+        const submitBtn = document.getElementById('submitBtn');
+        const btnText = document.getElementById('btnText');
+        const loadingIcon = document.getElementById('loadingIcon');
+        const alertBox = document.getElementById('alertBox');
+
+        function haversineDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371000; 
+            const toRad = Math.PI / 180;
+            const phi1 = lat1 * toRad;
+            const phi2 = lat2 * toRad;
+            const deltaPhi = (lat2 - lat1) * toRad;
+            const deltaLambda = (lon2 - lon1) * toRad;
+
+            const a = Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+                      Math.cos(phi1) * Math.cos(phi2) *
+                      Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+            return R * c; 
+        }
+
+        function setUIState(isLoading) {
+            submitBtn.disabled = isLoading;
+            if (isLoading) {
+                btnText.textContent = "Memproses...";
+                loadingIcon.classList.remove('hidden');
+                alertBox.classList.add('hidden');
+            } else {
+                btnText.textContent = "Hadir";
+                loadingIcon.classList.add('hidden');
+            }
+        }
+
+        function showAlert(message, isError = true) {
+            alertBox.textContent = message;
+            alertBox.className = `mb-4 p-3 rounded text-sm font-medium ${isError ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`;
+            alertBox.classList.remove('hidden');
+        }
+
+        form.addEventListener('submit', function(e) {
+            e.preventDefault();
+            
+            const nama = document.getElementById('nama').value.trim();
+            const kelas = document.getElementById('kelas').value;
+
+            if (!navigator.geolocation) {
+                showAlert("Browser Anda tidak mendukung Geolocation.");
+                return;
+            }
+
+            setUIState(true);
+
+            // Parameter Strict Geofencing
+            const geoOptions = {
+                enableHighAccuracy: true,
+                timeout: 10000,
+                maximumAge: 0
+            };
+
+            navigator.geolocation.getCurrentPosition(
+                function(position) {
+                    const userLat = position.coords.latitude;
+                    const userLng = position.coords.longitude;
+                    
+                    const distance = haversineDistance(userLat, userLng, SCHOOL_COORDS.lat, SCHOOL_COORDS.lng);
+                    
+                    if (distance > MAX_DISTANCE_METERS) {
+                        setUIState(false);
+                        showAlert(`Gagal: Anda berada di luar jangkauan (${Math.round(distance)} meter dari titik).`);
+                        return;
+                    }
+
+                    const payload = {
+                        nama: nama,
+                        kelas: kelas,
+                        lat: userLat,
+                        lng: userLng,
+                        jarak: Math.round(distance)
+                    };
+
+                    fetch(GAS_URL, {
+                        method: 'POST',
+                        mode: 'no-cors', // Digunakan jika GAS tidak memiliki header CORS yang tepat
+                        headers: {
+                            'Content-Type': 'text/plain;charset=utf-8',
+                        },
+                        body: JSON.stringify(payload)
+                    })
+                    .then(() => {
+                        setUIState(false);
+                        showAlert("Absensi terkirim! Silakan cek log kehadiran.", false);
+                        form.reset();
+                    })
+                    .catch(error => {
+                        setUIState(false);
+                        showAlert("Gagal mengirim data. Coba lagi.");
+                    });
+                },
+                function(error) {
+                    setUIState(false);
+                    showAlert("Akses lokasi ditolak atau GPS tidak aktif.");
+                },
+                geoOptions
+            );
+        });
+    </script>
+</body>
+</html>
